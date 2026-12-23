@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini Manufacturing ERP</title>
+<style>
+body{font-family:"Segoe UI",sans-serif;max-width:900px;margin:auto;padding:16px;color:#17252f;background:#f3f6f7}
+h1{border-bottom:4px solid #e0a100;padding-bottom:8px}
+form{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+input,select,button{font:inherit;padding:7px}
+button{background:#14506b;color:#fff;border:0;cursor:pointer}
+table{width:100%;border-collapse:collapse;background:#fff}
+th,td{border:1px solid #cfd8dc;padding:7px;text-align:left}
+tr.low td{background:#fff0c2}
+#msg{color:#a12020;min-height:1.4em}
+.wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<h1>Mini Manufacturing ERP</h1>
+<p id="msg" role="status"></p>
+<h2>Add or edit product</h2>
+<form id="product">
+  <input name="name" placeholder="Name" required>
+  <select name="type"><option value="RAW">Raw material</option><option value="FINISHED">Finished product</option></select>
+  <input name="stock" type="number" min="0" placeholder="Opening stock">
+  <input name="reorderLevel" type="number" min="0" placeholder="Reorder level" required>
+  <button>Save product</button><button type="reset">Clear</button>
+</form>
+<h2>Purchase</h2>
+<form id="purchase">
+  <select name="productId" class="raw" required></select>
+  <input name="quantity" type="number" min="1" placeholder="Quantity" required>
+  <button>Add stock</button>
+</form>
+<h2>Production</h2>
+<form id="production">
+  <select name="rawId" class="raw" required></select>
+  <select name="finishedId" class="finished" required></select>
+  <input name="units" type="number" min="1" placeholder="Units to make" required>
+  <input name="rawPerUnit" type="number" min="1" placeholder="Raw per unit" required>
+  <button>Produce</button>
+</form>
+<h2>Stock report</h2>
+<label><input type="checkbox" id="lowOnly"> Show low stock only</label>
+<div class="wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Stock</th><th>Reorder level</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+<script>
+const $ = s => document.querySelector(s);
+let editId = null;
+
+async function api(url, method = 'GET', body) {
+  const res = await fetch('/api/' + url, {method, headers: {'Content-Type': 'application/json'}, body: body && JSON.stringify(body)});
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new Error(data?.message || 'Request failed. Check your values.');
+  return data;
+}
+
+async function run(action) {
+  try { $('#msg').textContent = ''; await action(); await load(); }
+  catch (e) { $('#msg').textContent = e.message; }
+}
+
+function button(label, onClick) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = onClick;
+  return b;
+}
+
+async function load() {
+  const all = await api('products');
+  const shown = $('#lowOnly').checked ? await api('products/low-stock') : all;
+  for (const [css, type] of [['raw', 'RAW'], ['finished', 'FINISHED']])
+    document.querySelectorAll('select.' + css).forEach(s =>
+      s.replaceChildren(...all.filter(p => p.type === type).map(p => new Option(p.name, p.id))));
+  $('tbody').replaceChildren(...shown.map(p => {
+    const row = document.createElement('tr');
+    if (p.stock <= p.reorderLevel) row.className = 'low';
+    for (const v of [p.name, p.type, p.stock, p.reorderLevel]) row.insertCell().textContent = v;
+    row.insertCell().append(
+      button('Edit', () => {
+        editId = p.id;
+        const f = $('#product');
+        for (const k of ['name', 'type', 'stock', 'reorderLevel']) f.elements[k].value = p[k];
+        f.elements.stock.disabled = true;
+        f.scrollIntoView();
+      }), ' ',
+      button('Delete', () => confirm('Delete ' + p.name + '?') && run(() => api('products/' + p.id, 'DELETE'))));
+    return row;
+  }));
+}
+
+function onSubmit(id, send) {
+  $('#' + id).onsubmit = e => {
+    e.preventDefault();
+    const form = e.target;
+    run(async () => { await send(Object.fromEntries(new FormData(form))); form.reset(); });
+  };
+}
+onSubmit('product', d => api(editId ? 'products/' + editId : 'products', editId ? 'PUT' : 'POST', d));
+onSubmit('purchase', d => api('purchases', 'POST', d));
+onSubmit('production', d => api('production', 'POST', d));
+$('#product').onreset = () => { editId = null; $('#product').elements.stock.disabled = false; };
+$('#lowOnly').onchange = () => run(async () => {});
+run(async () => {});
+</script>
+</body>
+</html>
